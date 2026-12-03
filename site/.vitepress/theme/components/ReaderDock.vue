@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { onContentUpdated, useData, useRouter, withBase } from 'vitepress'
-import { useBook, versionPrefix } from '../composables/book'
+import { pageWeight, useBook, versionPrefix } from '../composables/book'
 import ReaderAnnotationTypes from './ReaderAnnotationTypes.vue'
 import ReaderExcerpts from './ReaderExcerpts.vue'
 import ReaderSyncPanel from './ReaderSyncPanel.vue'
@@ -38,6 +38,28 @@ const panel = defineModel<import('../composables/user-storage').ReaderPanel>('pa
 const currentPageId = computed(() => String(page.value.frontmatter.readerPageId ?? ''))
 const currentPage = computed(() => book.value.pages.find((entry) => entry.id === currentPageId.value))
 const currentHash = ref('')
+
+// 与全书进度使用相同的字数权重，但只累计当前卷内的页面。
+const volumeProgress = computed(() => {
+  const page = currentPage.value
+  if (!page?.volumeId) return 0
+
+  let totalWeight = 0
+  let precedingWeight = 0
+  let reachedCurrent = false
+  for (const entry of book.value.pages) {
+    if (entry.volumeId !== page.volumeId) continue
+    const weight = pageWeight(entry)
+    totalWeight += weight
+    if (entry.id === page.id) {
+      precedingWeight += weight * reading.pageProgress
+      reachedCurrent = true
+    } else if (!reachedCurrent) {
+      precedingWeight += weight
+    }
+  }
+  return totalWeight ? precedingWeight / totalWeight : 0
+})
 
 const tocRows = computed(() =>
   flattenEntries(book.value.volumes).map((row) => {
@@ -561,6 +583,16 @@ onBeforeUnmount(() => {
                 max="1"
                 aria-label="本页阅读进度"
               >{{ percent(reading.pageProgress) }}</progress>
+            </div>
+            <div v-if="currentPage?.volumeId" class="reader-progress-summary__row">
+              <span>本卷</span>
+              <span class="reader-progress-summary__percent">{{ percent(volumeProgress) }}</span>
+              <progress
+                class="reader-progress-summary__bar"
+                :value="volumeProgress"
+                max="1"
+                aria-label="本卷阅读进度"
+              >{{ percent(volumeProgress) }}</progress>
             </div>
             <div class="reader-progress-summary__row">
               <span>全书</span>
