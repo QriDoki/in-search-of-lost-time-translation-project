@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { onContentUpdated, useData, useRouter, withBase } from 'vitepress'
-import { useBook, versionPrefix } from '../composables/book'
+import { pageWeight, useBook, versionPrefix } from '../composables/book'
 import ReaderAnnotationTypes from './ReaderAnnotationTypes.vue'
 import ReaderExcerpts from './ReaderExcerpts.vue'
 import ReaderSyncPanel from './ReaderSyncPanel.vue'
@@ -38,6 +38,31 @@ const panel = defineModel<import('../composables/user-storage').ReaderPanel>('pa
 const currentPageId = computed(() => String(page.value.frontmatter.readerPageId ?? ''))
 const currentPage = computed(() => book.value.pages.find((entry) => entry.id === currentPageId.value))
 const currentHash = ref('')
+const pageReadChars = ref(0)
+
+// 与全书进度使用相同的字数权重，但只累计当前卷内的页面。
+const volumeProgress = computed(() => {
+  const page = currentPage.value
+  if (!page?.volumeId) return 0
+
+  let totalWeight = 0
+  let precedingWeight = 0
+  let reachedCurrent = false
+  for (const entry of book.value.pages) {
+    if (entry.volumeId !== page.volumeId) continue
+    const weight = pageWeight(entry)
+    totalWeight += weight
+    if (entry.id === page.id) {
+      // 构建期字数包含标题等内容，可能与运行时段落字数不同。
+      // 页尾按完整页面权重计入，页内直接使用已读字数并限制在本页范围内。
+      precedingWeight += reading.pageProgress === 1 ? weight : Math.min(pageReadChars.value, weight)
+      reachedCurrent = true
+    } else if (!reachedCurrent) {
+      precedingWeight += weight
+    }
+  }
+  return totalWeight ? precedingWeight / totalWeight : 0
+})
 
 const tocRows = computed(() =>
   flattenEntries(book.value.volumes).map((row) => {
@@ -167,19 +192,22 @@ function updateProgressFromScroll() {
   const rect = pageNodes[index].getBoundingClientRect()
   const top = rect.top + scrollY
   let offset = rect.height > 0 ? clamp((anchor - top) / rect.height, 0, 1) : 0
+  let readChars = charPrefix[index] + charWeights[index] * offset
   let value = pageChars
-    ? (charPrefix[index] + charWeights[index] * offset) / pageChars
+    ? readChars / pageChars
     : (index + offset) / pageNodes.length
 
   const maxScroll = document.documentElement.scrollHeight - window.innerHeight
   if (maxScroll - scrollY < 12) {
     index = pageNodes.length - 1
     offset = 1
+    readChars = pageChars
     value = 1
   }
 
   currentIndex = index
   currentOffset = offset
+  pageReadChars.value = readChars
   setActiveProgress(value)
   updateHash(index)
   scheduleSave()
@@ -284,6 +312,7 @@ async function setupPage() {
   currentIndex = 0
   currentOffset = 0
   pageNodes = []
+  pageReadChars.value = 0
 
   setActivePage(nextId)
   // 首页和完整目录页只提供目录面板，不采集段落或继续写入上一章进度。
@@ -363,6 +392,7 @@ function onPageHide() {
 function handleClearProgress() {
   if (!window.confirm('确定清除所有阅读进度吗？此操作不可撤销。')) return
   clearReadingProgress()
+  pageReadChars.value = 0
   setActivePage(activeId)
 }
 
@@ -561,6 +591,16 @@ onBeforeUnmount(() => {
                 max="1"
                 aria-label="本页阅读进度"
               >{{ percent(reading.pageProgress) }}</progress>
+            </div>
+            <div v-if="currentPage?.volumeId" class="reader-progress-summary__row">
+              <span>本卷</span>
+              <span class="reader-progress-summary__percent">{{ percent(volumeProgress) }}</span>
+              <progress
+                class="reader-progress-summary__bar"
+                :value="volumeProgress"
+                max="1"
+                aria-label="本卷阅读进度"
+              >{{ percent(volumeProgress) }}</progress>
             </div>
             <div class="reader-progress-summary__row">
               <span>全书</span>
