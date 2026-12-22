@@ -28,7 +28,7 @@
     "entities": "^7.0.1",
     "fake-indexeddb": "^6.2.8",
     "happy-dom": "^21.0.4",
-    "markdown-it": "^14.1.0",
+    "markdown-it": "^14.3.3",
     "markdown-it-footnote": "^4.0.0",
     "typescript": "^5.9.3",
     "vitepress": "1.6.4",
